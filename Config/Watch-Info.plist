@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>HealthStride</string>
+<key>WKApplication</key><true/>
+<key>WKWatchOnly</key><true/>
+<key>NSHealthShareUsageDescription</key><string>HealthStride reads steps, heart rate variability, resting energy and walking/running distance to display your personal watch complication.</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>healthstride</string></array></dict></array>
+</dict></plist>
