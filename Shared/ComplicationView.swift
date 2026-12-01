@@ -44,7 +44,12 @@ struct DistancePlot: View {
     let data: HealthSnapshot
     let orange: Color
     @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     private var activeColor: Color { mode == .fullColor ? orange : .white }
+    // Accented/night rendering recolors opaque black fills too, obscuring the label.
+    @ViewBuilder private var labelBackground: some View {
+        if mode == .fullColor && !isLuminanceReduced { Color.black }
+    }
     var body: some View {
         GeometryReader { g in
             let width = max(1, g.size.width)
@@ -56,7 +61,7 @@ struct DistancePlot: View {
                 plot(size: size, maximum: maximum)
                 Text("\(Int(maximum)) km")
                     .foregroundStyle(.gray)
-                    .padding(.horizontal, 2).background(.black)
+                    .padding(.horizontal, 2).background { labelBackground }
                     .offset(x: 3, y: 2)
                 if let last = data.today.last {
                     let y = height * (1 - last.km / maximum)
@@ -64,11 +69,11 @@ struct DistancePlot: View {
                         .foregroundStyle(activeColor)
                         .fontWeight(.semibold)
                         .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 2).background(.black)
+                        .padding(.horizontal, 2).background { labelBackground }
                         .offset(x: 3, y: max(labelSize + 6, min(height - labelSize - 2, y - labelSize / 2)))
                 } else {
                     Text("—").foregroundStyle(.gray)
-                        .padding(.horizontal, 2).background(.black)
+                        .padding(.horizontal, 2).background { labelBackground }
                         .offset(x: 3, y: height / 2)
                 }
                 ForEach([0, 6, 12, 18, 24], id: \.self) { hour in
