@@ -9,6 +9,7 @@ struct Provider: TimelineProvider {
         load(completion)
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+        Diagnostics.record("timeline", "System requested timeline generation")
         load { entry in
             let now = Date()
             // An explicit midnight entry clears yesterday's totals even before HealthKit writes new samples.
@@ -16,14 +17,14 @@ struct Provider: TimelineProvider {
             var empty = HealthSnapshot.empty
             empty.date = midnight
             let entries = [entry, Entry(date: midnight, data: empty)]
-            completion(Timeline(entries: entries, policy: .after(min(now.addingTimeInterval(300), midnight))))
+            completion(Timeline(entries: entries, policy: .after(min(now.addingTimeInterval(PowerPolicy.interval == 3600 ? 3600 : 300), midnight))))
         }
     }
     private func load(_ completion: @escaping (Entry) -> Void) {
         Task {
             let now = Date()
             do {
-                let value = try await HealthReader.shared.snapshot(now: now)
+                let value = try await SnapshotLoader.shared.load(reason: "Widget load")
                 if let encoded = try? JSONEncoder().encode(value) { UserDefaults.standard.set(encoded, forKey: "lastSnapshot") }
                 completion(Entry(date: now, data: value))
             } catch {

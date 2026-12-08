@@ -33,6 +33,7 @@ final class HealthReader {
         try await store.requestAuthorization(toShare: [], read: Set(types))
     }
     func sum(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, start: Date, end: Date) async throws -> Double? {
+        Diagnostics.record("hk-query", identifier.rawValue)
         let type = HKQuantityType.quantityType(forIdentifier: identifier)!
         return try await withCheckedThrowingContinuation { continuation in
             let query = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: HKQuery.predicateForSamples(withStart: start, end: end), options: .cumulativeSum) { _, result, error in
@@ -43,7 +44,8 @@ final class HealthReader {
         }
     }
     func latestHRV() async throws -> (Double?, Date?) {
-        try await withCheckedThrowingContinuation { continuation in
+        Diagnostics.record("hk-query", "Latest HRV")
+        return try await withCheckedThrowingContinuation { continuation in
             let q = HKSampleQuery(sampleType: types[1], predicate: nil, limit: 1, sortDescriptors: [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]) { _, samples, error in
                 if let error { continuation.resume(throwing: error); return }
                 let sample = samples?.first as? HKQuantitySample
@@ -53,9 +55,11 @@ final class HealthReader {
         }
     }
     func distanceHours(start: Date, end: Date) async throws -> HKStatisticsCollection? {
-        try await withCheckedThrowingContinuation { continuation in
+        Diagnostics.record("hk-query", "Distance hourly statistics")
+        return try await withCheckedThrowingContinuation { continuation in
             let q = HKStatisticsCollectionQuery(quantityType: types[3], quantitySamplePredicate: HKQuery.predicateForSamples(withStart: start, end: end), options: .cumulativeSum, anchorDate: start, intervalComponents: DateComponents(hour: 1))
-            q.initialResultsHandler = { _, result, error in
+            q.initialResultsHandler = { [store] query, result, error in
+                store.stop(query)
                 if let error { continuation.resume(throwing: error) }
                 else { continuation.resume(returning: result) }
             }
@@ -69,9 +73,17 @@ final class HealthReader {
         async let steps = sum(.stepCount, unit: .count(), start: midnight, end: now)
         async let energy = sum(.basalEnergyBurned, unit: .kilocalorie(), start: midnight, end: now)
         async let hrv = latestHRV()
-        let collection = try await distanceHours(start: start, end: now)
+        let averageCache = LocalStore.read("average.json", as: HealthSnapshot.self)
+        let cachedAverage = averageCache.flatMap { cal.isDate($0.date, inSameDayAs: now) ? $0 : nil }
+        // Only today's data is fetched after the first successful daily calculation.
+        let queryStart = cachedAverage == nil ? start : midnight
+        let previousCurve = LocalStore.read("curve.json", as: HealthSnapshot.self)
+        let cachedCurve = previousCurve.flatMap {
+            RefreshRules.reusable(date: $0.date, now: now, interval: PowerPolicy.interval) && cachedAverage != nil ? $0 : nil
+        }
+        let collection = cachedCurve == nil ? try await distanceHours(start: queryStart, end: now) : nil
         var days: [Date: [Double]] = [:]
-        collection?.enumerateStatistics(from: start, to: now) { stat, _ in
+        collection?.enumerateStatistics(from: queryStart, to: now) { stat, _ in
             guard stat.startDate < now, let amount = stat.sumQuantity()?.doubleValue(for: .meterUnit(with: .kilo)) else { return }
             let day = cal.startOfDay(for: stat.startDate)
             let hour = cal.component(.hour, from: stat.startDate)
@@ -104,6 +116,15 @@ final class HealthReader {
             let bins = (0..<24).map { hour in historical.reduce(0.0) { $0 + $1[hour] } / Double(historical.count) }
             value.average = curve(bins, live: false)
         }
+        if let cachedAverage {
+            value.average = cachedAverage.average
+            value.historyDays = cachedAverage.historyDays
+        } else {
+            LocalStore.write(value, "average.json")
+            Diagnostics.record("average", "Calculated and frozen for local day; \(historical.count) available days")
+        }
+        if let cachedCurve { value.today = cachedCurve.today }
+        else { LocalStore.write(value, "curve.json") }
         return value
     }
 }
